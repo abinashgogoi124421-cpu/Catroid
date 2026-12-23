@@ -1,0 +1,366 @@
+name: Convert Catrobat project to APK or AAB
+
+on:
+  workflow_dispatch:
+    inputs:
+      app_name:
+        description: "Display name of the app"
+        required: true
+        type: string
+      package_name:
+        description: "Exact Android application ID, e.g. com.example.mygame"
+        required: true
+        type: string
+      version_code:
+        description: "Positive integer version code"
+        required: true
+        default: "1"
+        type: string
+      version_name:
+        description: "Version name, e.g. 1.0.0"
+        required: true
+        default: "1.0"
+        type: string
+      format:
+        description: "Output format (AAB requires a real signing key)"
+        required: true
+        default: "apk"
+        type: choice
+        options:
+          - apk
+          - aab
+      release_id:
+        description: "ID of the DRAFT release containing the .catrobat and optional icon.png"
+        required: true
+        type: string
+
+permissions:
+  contents: write
+  actions: read
+
+env:
+  JAVA_VERSION: "21"
+
+concurrency:
+  group: pocketdroid-convert-${{ inputs.release_id }}
+  cancel-in-progress: false
+
+jobs:
+  convert:
+    name: Build ${{ inputs.format }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+
+    steps:
+      - name: Check out fork
+        uses: actions/checkout@v4
+
+      - name: Validate inputs
+        env:
+          IN_APP_NAME: ${{ inputs.app_name }}
+          IN_PACKAGE_NAME: ${{ inputs.package_name }}
+          IN_VERSION_CODE: ${{ inputs.version_code }}
+          IN_VERSION_NAME: ${{ inputs.version_name }}
+          IN_FORMAT: ${{ inputs.format }}
+          IN_RELEASE_ID: ${{ inputs.release_id }}
+        run: |
+          set -euo pipefail
+          fail() { echo "::error::$1"; exit 1; }
+
+          [[ "$IN_FORMAT" == "apk" || "$IN_FORMAT" == "aab" ]] || fail "format must be 'apk' or 'aab'."
+          [[ "$IN_PACKAGE_NAME" =~ ^[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z][A-Za-z0-9_]*)+$ ]] || \
+            fail "package_name must be a valid application ID with at least two segments (e.g. com.example.app)."
+          [[ "$IN_VERSION_CODE" =~ ^[1-9][0-9]{0,9}$ ]] || fail "version_code must be a positive integer."
+          (( IN_VERSION_CODE <= 2100000000 )) || fail "version_code must be at most 2100000000."
+          [[ "$IN_VERSION_NAME" =~ ^[A-Za-z0-9][A-Za-z0-9._+()\ -]{0,63}$ ]] || \
+            fail "version_name must be 1-64 characters using letters, digits, space and . _ + ( ) - only."
+          [[ "$IN_RELEASE_ID" =~ ^[1-9][0-9]{0,19}$ ]] || fail "release_id must be a numeric release ID."
+          [ -n "$IN_APP_NAME" ] || fail "app_name is required."
+          [ "${#IN_APP_NAME}" -le 80 ] || fail "app_name must be at most 80 characters."
+          case "$IN_APP_NAME" in
+            *$'\n'*|*$'\r'*) fail "app_name must be a single line." ;;
+          esac
+          [ -n "${IN_APP_NAME//[[:space:]]/}" ] || fail "app_name must not be blank."
+
+          {
+            echo "APP_NAME=$IN_APP_NAME"
+            echo "PACKAGE_NAME=$IN_PACKAGE_NAME"
+            echo "VERSION_CODE=$IN_VERSION_CODE"
+            echo "VERSION_NAME=$IN_VERSION_NAME"
+            echo "FORMAT=$IN_FORMAT"
+            echo "RELEASE_ID=$IN_RELEASE_ID"
+          } >> "$GITHUB_ENV"
+
+      - name: Download files from draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_ID: ${{ inputs.release_id }}
+        run: |
+          set -euo pipefail
+          fail() { echo "::error::$1"; exit 1; }
+
+          mkdir -p "$RUNNER_TEMP/input"
+          RELEASE_JSON="$RUNNER_TEMP/input/release.json"
+          gh api "repos/$GITHUB_REPOSITORY/releases/$RELEASE_ID" > "$RELEASE_JSON"
+          [ "$(jq -r '.draft' "$RELEASE_JSON")" = "true" ] || \
+            fail "Release $RELEASE_ID is not a draft release. Only DRAFT releases are accepted."
+
+          PROJECT_COUNT=$(jq '[.assets[] | select(.name | test("\\.catrobat$"; "i"))] | length' "$RELEASE_JSON")
+          [ "$PROJECT_COUNT" -eq 1 ] || \
+            fail "Draft release $RELEASE_ID must contain exactly one .catrobat asset (found $PROJECT_COUNT)."
+          PROJECT_URL=$(jq -r '.assets[] | select(.name | test("\\.catrobat$"; "i")) | .url' "$RELEASE_JSON")
+          gh api -H "Accept: application/octet-stream" "$PROJECT_URL" > "$RUNNER_TEMP/input/project.catrobat"
+
+          unzip -tq "$RUNNER_TEMP/input/project.catrobat" >/dev/null || \
+            fail "The .catrobat asset is not a valid zip archive."
+          unzip -p "$RUNNER_TEMP/input/project.catrobat" code.xml > "$RUNNER_TEMP/input/code.xml" 2>/dev/null || \
+            fail "The .catrobat asset does not contain code.xml."
+
+          ICON_URL=$(jq -r '[.assets[] | select(.name | test("\\.png$"; "i"))] | (map(select(.name == "icon.png")) + .) | .[0].url // empty' "$RELEASE_JSON")
+          if [ -n "$ICON_URL" ]; then
+            gh api -H "Accept: application/octet-stream" "$ICON_URL" > "$RUNNER_TEMP/input/icon.png"
+            MAGIC=$(od -An -tx1 -N8 "$RUNNER_TEMP/input/icon.png" | tr -d ' \n')
+            [ "$MAGIC" = "89504e470d0a1a0a" ] || fail "The icon asset must be a PNG image."
+            echo "ICON_FILE=$RUNNER_TEMP/input/icon.png" >> "$GITHUB_ENV"
+            echo "Using custom icon from draft release."
+          else
+            echo "No PNG icon asset found; Catroid will use the project's screenshot as the icon."
+          fi
+
+          # Catroid's standalonePreparation looks in <root>/.apps/<suffix>.zip and
+          # skips the network download when the file already exists.
+          PROJECT_ID="r${RELEASE_ID}${GITHUB_RUN_ID}"
+          mkdir -p .apps
+          cp "$RUNNER_TEMP/input/project.catrobat" ".apps/${PROJECT_ID}.zip"
+          echo "PROJECT_ID=$PROJECT_ID" >> "$GITHUB_ENV"
+
+      - name: Set up JDK ${{ env.JAVA_VERSION }}
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: ${{ env.JAVA_VERSION }}
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Prepare signing key
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          missing=()
+          [ -n "${KEYSTORE_BASE64:-}" ] || missing+=("KEYSTORE_BASE64")
+          [ -n "${KEYSTORE_PASSWORD:-}" ] || missing+=("KEYSTORE_PASSWORD")
+          [ -n "${KEY_ALIAS:-}" ] || missing+=("KEY_ALIAS")
+          [ -n "${KEY_PASSWORD:-}" ] || missing+=("KEY_PASSWORD")
+
+          if [ "$FORMAT" = "aab" ]; then
+            if [ "${#missing[@]}" -ne 0 ]; then
+              echo "::error::AAB builds require your real signing key. Configure repository secrets: ${missing[*]}."
+              exit 1
+            fi
+            mode="signed_release"
+          elif [ "${#missing[@]}" -eq 0 ]; then
+            mode="signed_release"
+          else
+            mode="debug_test"
+            echo "::warning::Missing keystore secret(s): ${missing[*]}. Building a debug-signed TEST APK only. Add all four keystore secrets for a real signed release."
+          fi
+          echo "SIGN_MODE=$mode" >> "$GITHUB_ENV"
+
+          if [ "$mode" = "signed_release" ]; then
+            umask 077
+            printf '%s' "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/signing-key.jks"
+            if ! keytool -list -keystore "$RUNNER_TEMP/signing-key.jks" \
+                -storepass "$KEYSTORE_PASSWORD" -alias "$KEY_ALIAS" >/dev/null 2>&1; then
+              echo "::error::Could not open the keystore with KEYSTORE_PASSWORD and KEY_ALIAS. Check the signing secrets."
+              exit 1
+            fi
+            echo "KEYSTORE_PATH=$RUNNER_TEMP/signing-key.jks" >> "$GITHUB_ENV"
+          fi
+
+      - name: Build ${{ inputs.format }}
+        env:
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          if [ "$FORMAT" = "aab" ]; then
+            task="bundleStandaloneSignedRelease"
+          elif [ "$SIGN_MODE" = "signed_release" ]; then
+            task="assembleStandaloneSignedRelease"
+          else
+            task="assembleStandaloneDebug"
+          fi
+
+          args=(
+            --no-daemon
+            --stacktrace
+            copyAndroidNatives
+            "$task"
+            "-Pdownload=https://local.invalid/${PROJECT_ID}.zip"
+            "-Psuffix=${PROJECT_ID}"
+            "-PstandaloneAppId=${PACKAGE_NAME}"
+            "-PstandaloneVersionCode=${VERSION_CODE}"
+            "-PstandaloneVersionName=${VERSION_NAME}"
+            "-PstandaloneAppName=${APP_NAME}"
+          )
+          if [ -n "${ICON_FILE:-}" ]; then
+            args+=("-PstandaloneIconFile=${ICON_FILE}")
+          fi
+
+          echo "Gradle task: $task"
+          if [ "$SIGN_MODE" = "signed_release" ]; then
+            export SIGNING_KEYSTORE="$KEYSTORE_PATH"
+            export SIGNING_KEYSTORE_PASSWORD="${KEYSTORE_PASSWORD:-}"
+            export SIGNING_KEY_ALIAS="${KEY_ALIAS:-}"
+            export SIGNING_KEY_PASSWORD="${KEY_PASSWORD:-}"
+          fi
+          ./gradlew "${args[@]}"
+
+      - name: Verify and collect artifact
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          fail() { echo "::error::$1"; exit 1; }
+
+          if [ "$FORMAT" = "aab" ]; then ext="aab"; else ext="apk"; fi
+          mapfile -t outputs < <(find catroid/build/outputs -type f -path '*standalone*' -name "*.${ext}" | sort)
+          if [ "${#outputs[@]}" -ne 1 ]; then
+            echo "Expected exactly one standalone .${ext} output, found ${#outputs[@]}:"
+            printf '  %s\n' "${outputs[@]}"
+            exit 1
+          fi
+          SRC="${outputs[0]}"
+          echo "Built output: $SRC"
+
+          SDK="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
+          TOOL=$(find "$SDK/build-tools" -maxdepth 2 -type f -name apksigner 2>/dev/null | sort -V | tail -n 1 || true)
+          [ -n "$TOOL" ] || fail "apksigner not found in the Android SDK build-tools."
+
+          if [ "$FORMAT" = "apk" ]; then
+            "$TOOL" verify --verbose --print-certs "$SRC" >/dev/null || fail "APK signature verification failed."
+            echo "APK signature verified."
+
+            if [ "$SIGN_MODE" = "debug_test" ]; then
+              echo "::notice::This is a debug-signed TEST APK, not a Play upload."
+            fi
+
+            ZIPALIGN="$(dirname "$TOOL")/zipalign"
+            "$ZIPALIGN" -c -P 16 4 "$SRC" || fail "APK is not 16 KB zip-aligned."
+            echo "APK zip alignment for 16 KB page sizes verified."
+
+            AAPT2="$(dirname "$TOOL")/aapt2"
+            if [ -x "$AAPT2" ]; then
+              BADGING=$("$AAPT2" dump badging "$SRC")
+              ACTUAL_PKG=$(printf '%s\n' "$BADGING" | sed -n "s/^package: name='\([^']*\)'.*/\1/p" | head -n 1)
+              ACTUAL_VC=$(printf '%s\n' "$BADGING" | sed -n "s/^package:.* versionCode='\([^']*\)'.*/\1/p" | head -n 1)
+              ACTUAL_VN=$(printf '%s\n' "$BADGING" | sed -n "s/^package:.* versionName='\([^']*\)'.*/\1/p" | head -n 1)
+              [ "$ACTUAL_PKG" = "$PACKAGE_NAME" ] || fail "Built package is '$ACTUAL_PKG', expected '$PACKAGE_NAME'."
+              [ "$ACTUAL_VC" = "$VERSION_CODE" ] || fail "Built versionCode is '$ACTUAL_VC', expected '$VERSION_CODE'."
+              [ "$ACTUAL_VN" = "$VERSION_NAME" ] || fail "Built versionName is '$ACTUAL_VN', expected '$VERSION_NAME'."
+              printf '%s\n' "$BADGING" | grep -E '^(package:|sdkVersion:|targetSdkVersion:|application-label:)' | head -n 8 || true
+              echo "Package name and version verified."
+            else
+              echo "::warning::aapt2 not found; skipped package/version readback verification."
+            fi
+          else
+            if ! jarsigner -verify "$SRC" 2>/dev/null | grep -q 'jar verified'; then
+              fail "AAB signature verification failed."
+            fi
+            echo "AAB signature verified."
+          fi
+
+          # Check every native library for 16 KB ELF LOAD alignment.
+          rm -rf "$RUNNER_TEMP/unpack"
+          mkdir -p "$RUNNER_TEMP/unpack"
+          unzip -Z1 "$SRC" | grep -E '\.so$' > "$RUNNER_TEMP/so-list.txt" || true
+          while IFS= read -r entry; do
+            [ -n "$entry" ] && unzip -q -o "$SRC" "$entry" -d "$RUNNER_TEMP/unpack"
+          done < "$RUNNER_TEMP/so-list.txt"
+          mapfile -t sos < <(find "$RUNNER_TEMP/unpack" -type f -name '*.so' | sort)
+          if [ "${#sos[@]}" -gt 0 ]; then
+            BAD_ELF=0
+            for so in "${sos[@]}"; do
+              while read -r align; do
+                [ -n "$align" ] || continue
+                if (( align < 16384 )); then
+                  echo "::warning::4 KB-aligned LOAD segment (align=$align) in ${so#"$RUNNER_TEMP/unpack"/}"
+                  BAD_ELF=1
+                fi
+              done < <(readelf -lW "$so" | awk '$1 == "LOAD" { print $NF }')
+            done
+            if [ "$BAD_ELF" -ne 0 ]; then
+              fail "A native library is not 16 KB ELF-aligned; this app is not compatible with 16 KB page-size devices."
+            fi
+            echo "All ${#sos[@]} native libraries have 16 KB-aligned LOAD segments."
+          else
+            echo "No native .so libraries packaged."
+          fi
+
+          mkdir -p dist
+          SAFE_APP=$(printf '%s' "$APP_NAME" | LC_ALL=C tr -c 'A-Za-z0-9._-' '-' | sed -E 's/-+/-/g; s/^-+//; s/-+$//' | cut -c1-40)
+          SAFE_VERSION=$(printf '%s' "$VERSION_NAME" | LC_ALL=C tr -c 'A-Za-z0-9._-' '-' | sed -E 's/-+/-/g; s/^-+//; s/-+$//' | cut -c1-30)
+          SAFE_APP=${SAFE_APP:-app}
+          SAFE_VERSION=${SAFE_VERSION:-1.0}
+          if [ "$SIGN_MODE" = "debug_test" ]; then TEST_SUFFIX="-test"; else TEST_SUFFIX=""; fi
+          OUT="dist/${SAFE_APP}-${SAFE_VERSION}${TEST_SUFFIX}.${ext}"
+          cp "$SRC" "$OUT"
+          {
+            echo "app_name=${APP_NAME}"
+            echo "package_name=${PACKAGE_NAME}"
+            echo "version_code=${VERSION_CODE}"
+            echo "version_name=${VERSION_NAME}"
+            echo "format=${FORMAT}"
+            echo "signing=${SIGN_MODE}"
+            echo "file=$(basename "$OUT")"
+            echo "sha256=$(sha256sum "$OUT" | awk '{print $1}')"
+            echo "run=https://github.com/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
+          } > dist/build-info.txt
+          echo "Prepared artifact: $OUT"
+
+      - name: Upload result artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: pocketdroid-${{ inputs.format }}
+          path: dist/
+          retention-days: 1
+          if-no-files-found: error
+
+      - name: Delete draft release and wipe temporary keystore
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_ID: ${{ inputs.release_id }}
+        run: |
+          set +e
+          deleted=0
+          if [[ "${RELEASE_ID:-}" =~ ^[1-9][0-9]*$ ]]; then
+            for attempt in 1 2 3; do
+              if gh api -X DELETE "repos/${GITHUB_REPOSITORY}/releases/${RELEASE_ID}" >/dev/null 2>&1; then
+                deleted=1
+                break
+              fi
+              # A 404 means the release is already gone.
+              if ! gh api "repos/${GITHUB_REPOSITORY}/releases/${RELEASE_ID}" >/dev/null 2>&1; then
+                deleted=1
+                break
+              fi
+              sleep 2
+            done
+          fi
+          if [ -n "${KEYSTORE_PATH:-}" ]; then
+            shred -u "$KEYSTORE_PATH" 2>/dev/null || rm -f "$KEYSTORE_PATH"
+          fi
+          rm -rf .apps "$RUNNER_TEMP/input" "$RUNNER_TEMP/unpack" "$RUNNER_TEMP/so-list.txt"
+          if [ "$deleted" -eq 1 ]; then
+            echo "Draft release deleted and temporary files removed."
+          else
+            echo "::error::Could not confirm deletion of draft release ${RELEASE_ID:-<unset>}."
+            exit 1
+          fi

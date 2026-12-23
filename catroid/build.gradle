@@ -349,11 +349,15 @@ android {
             resValue "string", "FEATURE_AI_PREFERENCES_ENABLED", "true"
         }
         standalone {
-            if (!project.hasProperty('packageName')) {
+            if (project.hasProperty('standaloneAppId')) {
+                applicationId project.property('standaloneAppId').toString()
+            } else if (!project.hasProperty('packageName')) {
                 applicationIdSuffix '.standalone'
             }
-            versionCode 1
-            versionName '1.0'
+            versionCode project.hasProperty('standaloneVersionCode')
+                    ? project.property('standaloneVersionCode').toString().toInteger() : 1
+            versionName project.hasProperty('standaloneVersionName')
+                    ? project.property('standaloneVersionName').toString() : '1.0'
 
             buildConfigField "String", "START_PROJECT", "\"$projectId\""
             buildConfigField "String", "PROJECT_NAME", "\"$appName\""

@@ -1,0 +1,157 @@
+name: Build PocketDroid Converter APK
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - 'converter-app/**'
+      - '.github/workflows/converter-apk.yml'
+
+permissions:
+  contents: read
+
+env:
+  JAVA_VERSION: "21"
+
+concurrency:
+  group: pocketdroid-converter-apk-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Build converter APK
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+      - name: Check out fork
+        uses: actions/checkout@v4
+
+      - name: Set up JDK ${{ env.JAVA_VERSION }}
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: ${{ env.JAVA_VERSION }}
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.13"
+
+      - name: Prepare signing key
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          missing=()
+          [ -n "${KEYSTORE_BASE64:-}" ] || missing+=("KEYSTORE_BASE64")
+          [ -n "${KEYSTORE_PASSWORD:-}" ] || missing+=("KEYSTORE_PASSWORD")
+          [ -n "${KEY_ALIAS:-}" ] || missing+=("KEY_ALIAS")
+          [ -n "${KEY_PASSWORD:-}" ] || missing+=("KEY_PASSWORD")
+
+          if [ "${#missing[@]}" -eq 0 ]; then
+            umask 077
+            printf '%s' "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/converter-signing-key.jks"
+            if ! keytool -list -keystore "$RUNNER_TEMP/converter-signing-key.jks" \
+                -storepass "$KEYSTORE_PASSWORD" -alias "$KEY_ALIAS" >/dev/null 2>&1; then
+              shred -u "$RUNNER_TEMP/converter-signing-key.jks" 2>/dev/null || rm -f "$RUNNER_TEMP/converter-signing-key.jks"
+              echo "::error::Could not open the keystore with KEYSTORE_PASSWORD and KEY_ALIAS. Check the signing secrets."
+              exit 1
+            fi
+            echo "SIGN_MODE=signed_release" >> "$GITHUB_ENV"
+            echo "KEYSTORE_PATH=$RUNNER_TEMP/converter-signing-key.jks" >> "$GITHUB_ENV"
+          else
+            echo "SIGN_MODE=debug_test" >> "$GITHUB_ENV"
+            echo "::warning::Missing keystore secret(s): ${missing[*]}. Building a debug-signed TEST APK only. Add all four keystore secrets for a real signed release."
+          fi
+
+      - name: Build converter APK
+        env:
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          if [ "$SIGN_MODE" = "signed_release" ]; then
+            task="assembleRelease"
+            export CONVERTER_KEYSTORE="$KEYSTORE_PATH"
+            export CONVERTER_STORE_PASSWORD="${KEYSTORE_PASSWORD:-}"
+            export CONVERTER_KEY_ALIAS="${KEY_ALIAS:-}"
+            export CONVERTER_KEY_PASSWORD="${KEY_PASSWORD:-}"
+          else
+            task="assembleDebug"
+          fi
+
+          echo "Gradle task: $task"
+          cd converter-app
+          gradle --no-daemon --stacktrace "$task"
+
+      - name: Verify and collect APK
+        run: |
+          set -euo pipefail
+          fail() { echo "::error::$1"; exit 1; }
+
+          mapfile -t outputs < <(find converter-app/build/outputs/apk -type f -name '*.apk' | sort)
+          if [ "${#outputs[@]}" -ne 1 ]; then
+            echo "Expected exactly one converter APK output, found ${#outputs[@]}:"
+            printf '  %s\n' "${outputs[@]}"
+            exit 1
+          fi
+          SRC="${outputs[0]}"
+          echo "Built output: $SRC"
+
+          SDK="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
+          TOOL=$(find "$SDK/build-tools" -maxdepth 2 -type f -name apksigner 2>/dev/null | sort -V | tail -n 1 || true)
+          [ -n "$TOOL" ] || fail "apksigner not found in the Android SDK build-tools."
+          BUILD_TOOLS="$(dirname "$TOOL")"
+
+          "$TOOL" verify --verbose --print-certs "$SRC" >/dev/null || fail "Converter APK signature verification failed."
+          echo "Converter APK signature verified."
+
+          "$BUILD_TOOLS/zipalign" -c -P 16 4 "$SRC" || fail "Converter APK is not 16 KB zip-aligned."
+          echo "Converter APK zip alignment for 16 KB page sizes verified."
+
+          if [ -x "$BUILD_TOOLS/aapt2" ]; then
+            BADGING=$("$BUILD_TOOLS/aapt2" dump badging "$SRC")
+            ACTUAL_PKG=$(printf '%s\n' "$BADGING" | sed -n "s/^package: name='\([^']*\)'.*/\1/p" | head -n 1)
+            [ "$ACTUAL_PKG" = "org.pocketdroid.converter" ] || fail "Unexpected package name '$ACTUAL_PKG'."
+            echo "Package name verified: $ACTUAL_PKG"
+          fi
+
+          mkdir -p dist
+          if [ "$SIGN_MODE" = "debug_test" ]; then
+            OUT="dist/PocketDroid-Converter-1.0-test.apk"
+            echo "::notice::This is a debug-signed TEST APK. Add the keystore secrets for a real signed converter APK."
+          else
+            OUT="dist/PocketDroid-Converter-1.0.apk"
+          fi
+          cp "$SRC" "$OUT"
+          {
+            echo "package_name=org.pocketdroid.converter"
+            echo "version_code=1"
+            echo "version_name=1.0"
+            echo "signing=$SIGN_MODE"
+            echo "file=$(basename "$OUT")"
+            echo "sha256=$(sha256sum "$OUT" | awk '{print $1}')"
+            echo "run=https://github.com/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
+          } > dist/build-info.txt
+          echo "Prepared artifact: $OUT"
+
+      - name: Upload converter artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: pocketdroid-converter-apk
+          path: dist/
+          retention-days: 1
+          if-no-files-found: error
+
+      - name: Wipe temporary keystore
+        if: always()
+        run: |
+          set +e
+          if [ -n "${KEYSTORE_PATH:-}" ]; then
+            shred -u "$KEYSTORE_PATH" 2>/dev/null || rm -f "$KEYSTORE_PATH"
+          fi

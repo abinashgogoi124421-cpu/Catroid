@@ -42,30 +42,24 @@ ext {
     iconBakPath = "icon_bak.png"
 }
 
-tasks.register('standalonePreparation') {
-    /*
-     * Configuration
-     *
-     * Do the downloading of the APP _before_ the configuration.
-     * This is to ensure that the variables like the application name are
-     * already present when the configuration step comes to the android extension.
-     */
-    if (project.hasProperty('download')) {
-        project.ext.projectId = project['suffix']
-        if (project.hasProperty('packageName')) {
-            project.ext.appId = project['packageName']
-        }
-        project.ext.appId += '.' + project['suffix']
-        project.ext.manifestAppIcon = '@drawable/icon'
-        project.ext.appZipFile = new File(makeAppsCache().absolutePath + '/' + project.ext.projectId + '.zip')
-
-        downloadIfNotExisting(new URL(project['download']), project.ext.appZipFile)
-        determineProjectName(new ZipFile(project.ext.appZipFile))
+/*
+ * Resolve the Catrobat project during project configuration so values such as
+ * projectId and appName are ready before the android extension is configured.
+ */
+if (project.hasProperty('download')) {
+    project.ext.projectId = project['suffix']
+    if (project.hasProperty('packageName')) {
+        project.ext.appId = project['packageName']
     }
+    project.ext.appId += '.' + project['suffix']
+    project.ext.manifestAppIcon = '@drawable/icon'
+    project.ext.appZipFile = new File(makeAppsCache().absolutePath + '/' + project.ext.projectId + '.zip')
 
-    /*
-     * Actual task
-     */
+    downloadIfNotExisting(new URL(project['download']), project.ext.appZipFile)
+    determineProjectName(new ZipFile(project.ext.appZipFile))
+}
+
+tasks.register('standalonePreparation') {
     doLast {
         if (!project.ext.appZipFile) {
             /*
@@ -91,7 +85,17 @@ tasks.register('standalonePreparation') {
 
         ZipFile app = new ZipFile(project.ext.appZipFileInAssets)
 
-        copyScreenshotAsIcon(app)
+        if (project.hasProperty('standaloneIconFile') &&
+                project.property('standaloneIconFile').toString().trim()) {
+            File customIcon = file(project.property('standaloneIconFile').toString())
+            if (!customIcon.isFile()) {
+                throw new GradleException("standaloneIconFile does not exist: " + customIcon)
+            }
+            file(project.ext.iconPath).bytes = customIcon.bytes
+            println "Using custom icon from '${customIcon}'."
+        } else {
+            copyScreenshotAsIcon(app)
+        }
     }
 }
 
@@ -147,6 +151,11 @@ void determineProjectName(ZipFile appZip) {
     codeXmlContents = codeXmlContents.replaceAll("&#x0;", "") // no \0 characters are allowed in xml
     def programNode = new XmlSlurper().parseText(codeXmlContents)
     String programName = programNode.header.programName.text()
+
+    if (project.hasProperty('standaloneAppName') &&
+            project.property('standaloneAppName').toString().trim()) {
+        programName = project.property('standaloneAppName').toString().trim()
+    }
 
     project.ext.manifestAppName = escapeXml(programName)
     project.ext.appName = escapeJava(programName)

@@ -1,0 +1,51 @@
+plugins {
+    id 'com.android.application' version '8.13.2'
+}
+
+def releaseKeystore = System.getenv('CONVERTER_KEYSTORE')
+def releaseStorePassword = System.getenv('CONVERTER_STORE_PASSWORD')
+def releaseKeyAlias = System.getenv('CONVERTER_KEY_ALIAS')
+def releaseKeyPassword = System.getenv('CONVERTER_KEY_PASSWORD')
+def hasReleaseSigning = releaseKeystore && releaseStorePassword && releaseKeyAlias && releaseKeyPassword
+
+android {
+    namespace = 'org.pocketdroid.converter'
+    compileSdk = 36
+
+    defaultConfig {
+        applicationId = 'org.pocketdroid.converter'
+        minSdk = 29
+        targetSdk = 36
+        versionCode = 1
+        versionName = '1.0'
+    }
+
+    signingConfigs {
+        if (hasReleaseSigning) {
+            release {
+                storeFile = file(releaseKeystore)
+                storePassword = releaseStorePassword
+                keyAlias = releaseKeyAlias
+                keyPassword = releaseKeyPassword
+            }
+        }
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled = false
+            shrinkResources = false
+            if (hasReleaseSigning) {
+                signingConfig = signingConfigs.release
+            }
+        }
+        debug {
+            minifyEnabled = false
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
+    }
+}

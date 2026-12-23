@@ -1,0 +1,576 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="light">
+<title>PocketDroid Converter</title>
+<style>
+  :root {
+    --bg: #f4f7fb;
+    --card: #ffffff;
+    --text: #172033;
+    --muted: #64708a;
+    --border: #dce3ef;
+    --primary: #1f5eff;
+    --primary-dark: #1748cc;
+    --ok: #0d7a43;
+    --error: #b42318;
+  }
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  html, body { margin: 0; padding: 0; background: var(--bg); color: var(--text); }
+  body {
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+    font-size: 15px;
+    line-height: 1.45;
+    -webkit-text-size-adjust: 100%;
+  }
+  main { max-width: 760px; margin: 0 auto; padding: 20px 16px 40px; }
+  header { margin: 4px 2px 16px; }
+  h1 { font-size: 26px; line-height: 1.15; letter-spacing: -0.02em; margin: 0 0 6px; }
+  .subtitle { margin: 0; color: var(--muted); font-size: 14px; }
+  code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 0.92em; }
+  .card {
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: 14px;
+    padding: 16px;
+    margin-bottom: 14px;
+    box-shadow: 0 1px 2px rgba(16, 24, 40, 0.04);
+  }
+  h2 { font-size: 16px; margin: 0 0 10px; }
+  label { display: block; font-size: 13px; font-weight: 600; color: #33405a; margin: 10px 0 5px; }
+  input, select {
+    width: 100%;
+    min-height: 44px;
+    padding: 10px 12px;
+    border: 1px solid #c8d3e5;
+    border-radius: 10px;
+    background: #fff;
+    color: var(--text);
+    font: inherit;
+    outline: none;
+  }
+  input:focus, select:focus { border-color: var(--primary); box-shadow: 0 0 0 3px rgba(31, 94, 255, 0.16); }
+  input::placeholder { color: #9aa6bd; }
+  input:disabled, select:disabled { background: #f3f6fb; color: #7b879f; }
+  .grid.two { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 0 12px; }
+  .row { display: flex; align-items: center; gap: 8px; }
+  .row.between { justify-content: space-between; }
+  .row.wrap { flex-wrap: wrap; }
+  .row > input { flex: 1 1 auto; min-width: 0; }
+  .hint { font-size: 12.5px; color: var(--muted); margin: 8px 0 0; }
+  .btn {
+    min-height: 42px;
+    padding: 0 16px;
+    border-radius: 10px;
+    border: 1px solid #c8d3e5;
+    background: #fff;
+    color: var(--text);
+    font: inherit;
+    font-weight: 600;
+    font-size: 14px;
+    cursor: pointer;
+    white-space: nowrap;
+  }
+  .btn:active:not(:disabled) { transform: translateY(1px); }
+  .btn.primary { background: var(--primary); border-color: var(--primary); color: #fff; }
+  .btn.big { width: 100%; min-height: 50px; font-size: 16px; margin-bottom: 14px; }
+  .btn.subtle { background: transparent; border-color: transparent; color: var(--muted); }
+  .btn.small { min-height: 38px; padding: 0 12px; font-size: 13px; }
+  .btn:disabled { opacity: 0.55; cursor: not-allowed; }
+  .token-row { margin-top: 8px; justify-content: space-between; }
+  .status { font-size: 12.5px; color: var(--muted); }
+  .status.ok { color: var(--ok); }
+  .status.error { color: var(--error); }
+  .file-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 6px; }
+  .file-name { flex: 1 1 140px; min-width: 0; font-size: 13px; overflow-wrap: anywhere; }
+  .muted { color: var(--muted); }
+  .inline-error { color: var(--error); font-size: 13px; margin: 8px 0 0; }
+  .progress-track { height: 10px; border-radius: 999px; background: #e8edf7; overflow: hidden; margin: 10px 0 12px; }
+  .progress-fill {
+    height: 100%; width: 0%;
+    background: linear-gradient(90deg, #1f5eff, #4d83ff);
+    transition: width 0.35s ease;
+  }
+  .percent { font-variant-numeric: tabular-nums; font-weight: 700; font-size: 13px; }
+  details > summary { cursor: pointer; font-size: 13px; font-weight: 600; color: #33405a; margin-top: 4px; }
+  .log {
+    margin: 8px 0 0;
+    padding: 10px 12px;
+    border-radius: 10px;
+    background: #0f172a;
+    color: #dbe7ff;
+    font: 12px/1.5 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    max-height: 180px;
+    overflow: auto;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+  }
+  .error-card { border-color: #f4c7c3; background: #fffafa; }
+  .error-card h2 { color: var(--error); }
+  .error-message { margin: 0 0 8px; font-weight: 600; }
+  .error-log { background: #3b1210; color: #ffe1de; max-height: 240px; }
+  .success-card { border-color: #b7ebcd; background: #fbfffc; }
+  .success-card h2 { color: var(--ok); }
+  .kv { display: grid; grid-template-columns: 72px 1fr; gap: 6px 10px; font-size: 13px; margin: 6px 0; align-items: start; }
+  .kv span { color: var(--muted); }
+  .kv strong, .kv code { overflow-wrap: anywhere; word-break: break-all; }
+  .ok-text { color: var(--ok); }
+  .error-text { color: var(--error); }
+  #convertBtn { margin-top: 2px; }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>PocketDroid Converter</h1>
+    <p class="subtitle">Turn a Catrobat <code>.catrobat</code> project into an Android APK or AAB with GitHub Actions.</p>
+  </header>
+
+  <section class="card">
+    <h2>GitHub access</h2>
+    <p class="hint">Save a fine-grained token with <strong>Contents: Read and write</strong> and <strong>Actions: Read and write</strong> access to your fork. It is encrypted with Android Keystore and is never shown again.</p>
+    <label for="tokenInput">Personal access token</label>
+    <div class="row">
+      <input id="tokenInput" type="password" placeholder="github_pat_..." autocomplete="off" autocapitalize="off" spellcheck="false">
+      <button id="saveTokenBtn" class="btn primary small">Save token</button>
+    </div>
+    <div class="row between token-row">
+      <span id="tokenStatus" class="status">No token saved.</span>
+      <button id="removeTokenBtn" class="btn subtle small" hidden>Remove token</button>
+    </div>
+  </section>
+
+  <section class="card">
+    <h2>Build settings</h2>
+    <div class="grid two">
+      <div>
+        <label for="appName">App name</label>
+        <input id="appName" placeholder="My Game" maxlength="80">
+      </div>
+      <div>
+        <label for="packageName">Package name</label>
+        <input id="packageName" placeholder="com.example.mygame" autocapitalize="off" spellcheck="false">
+      </div>
+      <div>
+        <label for="versionCode">Version code</label>
+        <input id="versionCode" inputmode="numeric" value="1">
+      </div>
+      <div>
+        <label for="versionName">Version name</label>
+        <input id="versionName" value="1.0">
+      </div>
+      <div>
+        <label for="format">Output format</label>
+        <select id="format">
+          <option value="apk">APK (installable / test)</option>
+          <option value="aab">AAB (Play Store upload)</option>
+        </select>
+      </div>
+    </div>
+    <p class="hint">APK builds use your real signing key if all four signing secrets exist in GitHub; otherwise they produce a debug-signed test APK. AAB builds always require the real signing secrets and fail early without them.</p>
+    <div class="grid two">
+      <div>
+        <label for="repository">GitHub repository</label>
+        <input id="repository" value="abinashgogoi124421-cpu/Catroid" autocapitalize="off" spellcheck="false">
+      </div>
+      <div>
+        <label for="branch">Branch</label>
+        <input id="branch" value="develop" autocapitalize="off" spellcheck="false">
+      </div>
+    </div>
+  </section>
+
+  <section class="card">
+    <h2>Project files</h2>
+    <label>Catrobat project</label>
+    <div class="file-row">
+      <button id="pickProjectBtn" class="btn">Choose .catrobat</button>
+      <span id="projectName" class="file-name muted">No file selected</span>
+      <button id="clearProjectBtn" class="btn subtle small" hidden>Clear</button>
+    </div>
+    <label>App icon (optional PNG)</label>
+    <div class="file-row">
+      <button id="pickIconBtn" class="btn">Choose PNG icon</button>
+      <span id="iconName" class="file-name muted">Project screenshot</span>
+      <button id="clearIconBtn" class="btn subtle small" hidden>Clear</button>
+    </div>
+    <p id="fileError" class="inline-error" hidden></p>
+  </section>
+
+  <button id="convertBtn" class="btn primary big">Convert project</button>
+
+  <section id="progressCard" class="card" hidden>
+    <div class="row between">
+      <span id="progressMessage">Starting...</span>
+      <span id="progressPercent" class="percent">0%</span>
+    </div>
+    <div class="progress-track"><div id="progressBar" class="progress-fill"></div></div>
+    <details open>
+      <summary>Activity log</summary>
+      <pre id="logBox" class="log"></pre>
+    </details>
+  </section>
+
+  <section id="errorCard" class="card error-card" hidden>
+    <h2>Conversion failed</h2>
+    <p id="errorMessage" class="error-message"></p>
+    <pre id="errorDetails" class="log error-log" hidden></pre>
+    <div class="row">
+      <button id="openRunBtn" class="btn" hidden>Open workflow run</button>
+    </div>
+  </section>
+
+  <section id="resultCard" class="card success-card" hidden>
+    <h2>Build complete</h2>
+    <p id="resultSummary"></p>
+    <div class="kv"><span>File</span><strong id="resultFile"></strong></div>
+    <div class="kv"><span>Format</span><strong id="resultFormat"></strong></div>
+    <div class="kv"><span>Size</span><strong id="resultSize"></strong></div>
+    <div class="kv"><span>SHA-256</span><code id="resultSha"></code></div>
+    <div class="row wrap">
+      <button id="saveResultBtn" class="btn primary">Save / download file</button>
+      <button id="openResultRunBtn" class="btn">Open workflow run</button>
+    </div>
+    <p id="saveStatus" class="hint"></p>
+  </section>
+</main>
+
+<script>
+(function () {
+  'use strict';
+
+  var bridge = window.PocketDroid;
+  var $ = function (id) { return document.getElementById(id); };
+
+  var busy = false;
+  var storedToken = false;
+  var hasProject = false;
+  var hasIcon = false;
+  var errorRunUrl = '';
+  var resultRunUrl = '';
+  var logText = '';
+
+  function tokenUi() {
+    $('removeTokenBtn').hidden = !storedToken;
+    if (storedToken) {
+      $('tokenStatus').textContent = 'Token saved securely on this device.';
+      $('tokenStatus').className = 'status ok';
+    } else {
+      $('tokenStatus').textContent = 'No token saved.';
+      $('tokenStatus').className = 'status';
+    }
+  }
+
+  function refreshButtons() {
+    $('removeTokenBtn').hidden = !storedToken;
+    $('clearProjectBtn').hidden = !hasProject;
+    $('clearIconBtn').hidden = !hasIcon;
+  }
+
+  function setBusy(value) {
+    busy = !!value;
+    var controls = document.querySelectorAll('input, select, button');
+    for (var i = 0; i < controls.length; i++) {
+      controls[i].disabled = busy;
+    }
+    if (!busy) {
+      refreshButtons();
+    }
+  }
+
+  function showFileError(message) {
+    if (!message) {
+      $('fileError').hidden = true;
+      $('fileError').textContent = '';
+      return;
+    }
+    $('fileError').textContent = message;
+    $('fileError').hidden = false;
+  }
+
+  function clearError() {
+    $('errorCard').hidden = true;
+    $('errorMessage').textContent = '';
+    $('errorDetails').textContent = '';
+    $('errorDetails').hidden = true;
+    $('openRunBtn').hidden = true;
+    errorRunUrl = '';
+  }
+
+  function showError(message, details, link) {
+    $('resultCard').hidden = true;
+    $('errorCard').hidden = false;
+    $('errorMessage').textContent = message || 'Something went wrong.';
+    var detailText = details || '';
+    $('errorDetails').textContent = detailText;
+    $('errorDetails').hidden = !detailText;
+    errorRunUrl = link || '';
+    $('openRunBtn').hidden = !errorRunUrl;
+    $('progressMessage').textContent = 'Failed.';
+    $('saveStatus').textContent = '';
+    try { $('errorCard').scrollIntoView({ behavior: 'smooth', block: 'nearest' }); } catch (e) {}
+  }
+
+  function setProgress(message, percent) {
+    var p = Math.max(0, Math.min(100, Number(percent) || 0));
+    $('progressCard').hidden = false;
+    $('progressMessage').textContent = message || 'Working...';
+    $('progressPercent').textContent = Math.round(p) + '%';
+    $('progressBar').style.width = p + '%';
+  }
+
+  function appendLog(message) {
+    var line = String(message == null ? '' : message);
+    if (!line) { return; }
+    logText += (logText ? '\n' : '') + line;
+    if (logText.length > 20000) {
+      logText = logText.slice(-16000);
+    }
+    $('logBox').textContent = logText;
+    $('logBox').scrollTop = $('logBox').scrollHeight;
+  }
+
+  function formatBytes(bytes) {
+    var n = Number(bytes) || 0;
+    if (n < 1024) { return n + ' B'; }
+    if (n < 1024 * 1024) { return (n / 1024).toFixed(1) + ' KB'; }
+    return (n / (1024 * 1024)).toFixed(2) + ' MB';
+  }
+
+  function validateInputs() {
+    var appName = $('appName').value.trim();
+    var packageName = $('packageName').value.trim();
+    var versionCode = $('versionCode').value.trim();
+    var versionName = $('versionName').value.trim();
+    var format = $('format').value;
+    var repoRaw = $('repository').value.trim();
+    var branch = $('branch').value.trim();
+
+    if (!storedToken) { return { error: 'Save a GitHub token first.' }; }
+    if (!appName) { return { error: 'Enter an app name.' }; }
+    if (appName.length > 80) { return { error: 'App name must be at most 80 characters.' }; }
+    if (!/^[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z][A-Za-z0-9_]*)+$/.test(packageName)) {
+      return { error: 'Package name must look like com.example.mygame.' };
+    }
+    if (!/^[1-9][0-9]{0,9}$/.test(versionCode) || Number(versionCode) > 2100000000) {
+      return { error: 'Version code must be a positive integer up to 2100000000.' };
+    }
+    if (!/^[A-Za-z0-9][A-Za-z0-9._+() -]{0,63}$/.test(versionName)) {
+      return { error: 'Version name must be 1-64 characters using letters, digits, space and . _ + ( ) -.' };
+    }
+    if (format !== 'apk' && format !== 'aab') {
+      return { error: 'Choose APK or AAB.' };
+    }
+    var parts = repoRaw.split('/');
+    if (parts.length !== 2 ||
+        !/^[A-Za-z0-9_.-]{1,100}$/.test(parts[0]) ||
+        !/^[A-Za-z0-9_.-]{1,100}$/.test(parts[1])) {
+      return { error: 'Repository must be in owner/repo form.' };
+    }
+    if (!branch || branch.length > 120 || !/^[A-Za-z0-9._\/-]+$/.test(branch) ||
+        branch.charAt(0) === '-' || branch.indexOf('..') >= 0) {
+      return { error: 'Enter a valid branch name, for example develop.' };
+    }
+    if (!hasProject) {
+      return { error: 'Choose a .catrobat project file first.' };
+    }
+    return {
+      owner: parts[0],
+      repo: parts[1],
+      branch: branch,
+      appName: appName,
+      packageName: packageName,
+      versionCode: versionCode,
+      versionName: versionName,
+      format: format
+    };
+  }
+
+  window.pd = {
+    onBusy: function (value) {
+      setBusy(!!value);
+    },
+    onProgress: function (message, percent) {
+      setProgress(message, percent);
+    },
+    onLog: function (message) {
+      appendLog(message);
+    },
+    onDone: function (json) {
+      var data;
+      try {
+        data = JSON.parse(json);
+      } catch (e) {
+        showError('The build completed but its result could not be read.', '', '');
+        return;
+      }
+      clearError();
+      setProgress('Build complete.', 100);
+      $('errorCard').hidden = true;
+      $('resultCard').hidden = false;
+      $('resultFile').textContent = data.fileName || '';
+      $('resultFormat').textContent = String(data.format || '').toUpperCase();
+      $('resultSize').textContent = formatBytes(data.sizeBytes);
+      $('resultSha').textContent = data.sha256 || '';
+      $('resultSummary').textContent = data.format === 'aab'
+        ? 'Your signed AAB is ready to upload to Google Play Console.'
+        : 'Your APK is ready. Tap Save / download file to store it on this device.';
+      resultRunUrl = data.runUrl || '';
+      $('openResultRunBtn').hidden = !resultRunUrl;
+      $('saveStatus').textContent = '';
+      $('saveStatus').className = 'hint';
+      try { $('resultCard').scrollIntoView({ behavior: 'smooth', block: 'nearest' }); } catch (e) {}
+    },
+    onError: function (message, details, link) {
+      showError(message, details, link);
+    },
+    onTokenStatus: function (message) {
+      $('tokenStatus').textContent = message || '';
+      $('tokenStatus').className = 'status';
+    },
+    onTokenResult: function (ok, message, stored) {
+      storedToken = !!stored;
+      if (ok) {
+        $('tokenInput').value = '';
+      }
+      $('tokenStatus').textContent = message || '';
+      $('tokenStatus').className = 'status ' + (ok ? 'ok' : 'error');
+      $('removeTokenBtn').hidden = !storedToken;
+    },
+    onProjectPicked: function (name) {
+      hasProject = true;
+      $('projectName').textContent = name || 'project.catrobat';
+      $('projectName').className = 'file-name';
+      $('clearProjectBtn').hidden = false;
+      showFileError('');
+    },
+    onIconPicked: function (name) {
+      hasIcon = true;
+      $('iconName').textContent = name || 'icon.png';
+      $('iconName').className = 'file-name';
+      $('clearIconBtn').hidden = false;
+      showFileError('');
+    },
+    onProjectCleared: function () {
+      hasProject = false;
+      $('projectName').textContent = 'No file selected';
+      $('projectName').className = 'file-name muted';
+      $('clearProjectBtn').hidden = true;
+    },
+    onIconCleared: function () {
+      hasIcon = false;
+      $('iconName').textContent = 'Project screenshot';
+      $('iconName').className = 'file-name muted';
+      $('clearIconBtn').hidden = true;
+    },
+    onPickCancelled: function (kind) {
+      showFileError('');
+    },
+    onPickError: function (kind, message) {
+      showFileError(message || 'Could not read the selected file.');
+    },
+    onSaveResult: function (ok, message) {
+      $('saveStatus').textContent = message || '';
+      $('saveStatus').className = 'hint ' + (ok ? 'ok-text' : 'error-text');
+    }
+  };
+
+  $('saveTokenBtn').addEventListener('click', function () {
+    var value = $('tokenInput').value;
+    if (!value || !value.trim()) {
+      $('tokenStatus').textContent = 'Enter a token first.';
+      $('tokenStatus').className = 'status error';
+      return;
+    }
+    try {
+      bridge.saveToken(value);
+    } catch (e) {
+      $('tokenStatus').textContent = 'Could not send the token to the app.';
+      $('tokenStatus').className = 'status error';
+    }
+  });
+
+  $('removeTokenBtn').addEventListener('click', function () {
+    try { bridge.clearToken(); } catch (e) {}
+  });
+
+  $('pickProjectBtn').addEventListener('click', function () {
+    showFileError('');
+    try { bridge.pickProject(); } catch (e) { showFileError('Could not open the file picker.'); }
+  });
+
+  $('pickIconBtn').addEventListener('click', function () {
+    showFileError('');
+    try { bridge.pickIcon(); } catch (e) { showFileError('Could not open the file picker.'); }
+  });
+
+  $('clearProjectBtn').addEventListener('click', function () {
+    try { bridge.clearProject(); } catch (e) {}
+  });
+
+  $('clearIconBtn').addEventListener('click', function () {
+    try { bridge.clearIcon(); } catch (e) {}
+  });
+
+  $('convertBtn').addEventListener('click', function () {
+    if (busy) { return; }
+    var cfg = validateInputs();
+    if (cfg.error) {
+      showError(cfg.error, '', '');
+      return;
+    }
+    clearError();
+    $('resultCard').hidden = true;
+    $('saveStatus').textContent = '';
+    logText = '';
+    $('logBox').textContent = '';
+    setProgress('Preparing conversion...', 0);
+    setBusy(true);
+    try {
+      bridge.convert(
+        cfg.owner, cfg.repo, cfg.branch,
+        cfg.appName, cfg.packageName, cfg.versionCode, cfg.versionName, cfg.format
+      );
+    } catch (e) {
+      setBusy(false);
+      showError('Could not start the conversion.', '', '');
+    }
+  });
+
+  $('saveResultBtn').addEventListener('click', function () {
+    $('saveStatus').textContent = 'Choose where to save the file...';
+    $('saveStatus').className = 'hint';
+    try {
+      bridge.saveResult();
+    } catch (e) {
+      $('saveStatus').textContent = 'Could not open the save dialog.';
+      $('saveStatus').className = 'hint error-text';
+    }
+  });
+
+  $('openRunBtn').addEventListener('click', function () {
+    if (errorRunUrl) {
+      try { bridge.openUrl(errorRunUrl); } catch (e) {}
+    }
+  });
+
+  $('openResultRunBtn').addEventListener('click', function () {
+    if (resultRunUrl) {
+      try { bridge.openUrl(resultRunUrl); } catch (e) {}
+    }
+  });
+
+  try {
+    storedToken = !!bridge.hasToken();
+  } catch (e) {
+    storedToken = false;
+  }
+  tokenUi();
+  refreshButtons();
+})();
+</script>
+</body>
+</html>
