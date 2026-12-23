@@ -276,7 +276,8 @@ jobs:
             echo "AAB signature verified."
           fi
 
-          # Check every native library for 16 KB ELF LOAD alignment.
+          # Check native libraries for 16 KB ELF LOAD alignment. 16 KB page-size
+          # devices are 64-bit only; keep legacy 32-bit libraries as a notice.
           rm -rf "$RUNNER_TEMP/unpack"
           mkdir -p "$RUNNER_TEMP/unpack"
           unzip -Z1 "$SRC" | grep -E '\.so$' > "$RUNNER_TEMP/so-list.txt" || true
@@ -284,21 +285,41 @@ jobs:
             [ -n "$entry" ] && unzip -q -o "$SRC" "$entry" -d "$RUNNER_TEMP/unpack"
           done < "$RUNNER_TEMP/so-list.txt"
           mapfile -t sos < <(find "$RUNNER_TEMP/unpack" -type f -name '*.so' | sort)
+          NATIVE_16KB_STATUS="none"
           if [ "${#sos[@]}" -gt 0 ]; then
-            BAD_ELF=0
+            BAD64=0
+            CHECKED64=0
+            UNALIGNED32=0
             for so in "${sos[@]}"; do
+              rel="${so#"$RUNNER_TEMP/unpack"/}"
+              is64=0
+              case "$rel" in
+                lib/arm64-v8a/*|lib/x86_64/*) is64=1; CHECKED64=$((CHECKED64 + 1)) ;;
+              esac
+              align_bad=0
               while read -r align; do
                 [ -n "$align" ] || continue
                 if (( align < 16384 )); then
-                  echo "::warning::4 KB-aligned LOAD segment (align=$align) in ${so#"$RUNNER_TEMP/unpack"/}"
-                  BAD_ELF=1
+                  align_bad=1
                 fi
               done < <(readelf -lW "$so" | awk '$1 == "LOAD" { print $NF }')
+              if [ "$align_bad" -ne 0 ]; then
+                if [ "$is64" -eq 1 ]; then
+                  echo "::error::4 KB-aligned LOAD segment in 64-bit library $rel"
+                  BAD64=1
+                else
+                  UNALIGNED32=$((UNALIGNED32 + 1))
+                fi
+              fi
             done
-            if [ "$BAD_ELF" -ne 0 ]; then
-              fail "A native library is not 16 KB ELF-aligned; this app is not compatible with 16 KB page-size devices."
+            if [ "$BAD64" -ne 0 ]; then
+              fail "A 64-bit native library is not 16 KB ELF-aligned; this app is not compatible with 16 KB page-size devices."
             fi
-            echo "All ${#sos[@]} native libraries have 16 KB-aligned LOAD segments."
+            NATIVE_16KB_STATUS="verified"
+            echo "All $CHECKED64 64-bit native libraries (arm64-v8a, x86_64) have 16 KB-aligned LOAD segments."
+            if [ "$UNALIGNED32" -ne 0 ]; then
+              echo "::notice::$UNALIGNED32 legacy 32-bit native libraries use 4 KB ELF alignment (not used on 16 KB page-size devices)."
+            fi
           else
             echo "No native .so libraries packaged."
           fi
@@ -318,6 +339,7 @@ jobs:
             echo "version_name=${VERSION_NAME}"
             echo "format=${FORMAT}"
             echo "signing=${SIGN_MODE}"
+            echo "native_16kb_64bit=${NATIVE_16KB_STATUS}"
             echo "file=$(basename "$OUT")"
             echo "sha256=$(sha256sum "$OUT" | awk '{print $1}')"
             echo "run=https://github.com/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
