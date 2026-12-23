@@ -48,15 +48,21 @@ ext {
  */
 if (project.hasProperty('download')) {
     project.ext.projectId = project['suffix']
-    if (project.hasProperty('packageName')) {
-        project.ext.appId = project['packageName']
+    if (project.hasProperty('standaloneAppId')) {
+        project.ext.appId = project['standaloneAppId']
+    } else {
+        if (project.hasProperty('packageName')) {
+            project.ext.appId = project['packageName']
+        }
+        project.ext.appId += '.' + project['suffix']
     }
-    project.ext.appId += '.' + project['suffix']
     project.ext.manifestAppIcon = '@drawable/icon'
     project.ext.appZipFile = new File(makeAppsCache().absolutePath + '/' + project.ext.projectId + '.zip')
 
     downloadIfNotExisting(new URL(project['download']), project.ext.appZipFile)
     determineProjectName(new ZipFile(project.ext.appZipFile))
+} else if (project.hasProperty('standaloneAppId')) {
+    project.ext.appId = project['standaloneAppId']
 }
 
 tasks.register('standalonePreparation') {

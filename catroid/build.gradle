@@ -349,9 +349,7 @@ android {
             resValue "string", "FEATURE_AI_PREFERENCES_ENABLED", "true"
         }
         standalone {
-            if (project.hasProperty('standaloneAppId')) {
-                applicationId project.property('standaloneAppId').toString()
-            } else if (!project.hasProperty('packageName')) {
+            if (!project.hasProperty('packageName') && !project.hasProperty('standaloneAppId')) {
                 applicationIdSuffix '.standalone'
             }
             versionCode project.hasProperty('standaloneVersionCode')
